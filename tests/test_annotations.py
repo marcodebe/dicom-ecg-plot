@@ -1,0 +1,109 @@
+"""Tests for header measurements and the interpretation block."""
+import os
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from ecg import ECG
+from ecg.constants import (
+    INTERPRETATION_MAX_LINES, INTERPRETATION_WRAP_WIDTH, NO_DIAGNOSTIC_USE_TEXT,
+)
+from ecg.plotter import ECGPlotter
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SAMPLE = os.path.join(ROOT, 'sample_files', 'anonymous_ecg.dcm')
+
+
+class Item(SimpleNamespace):
+    def get(self, key, default=None):
+        return getattr(self, key, default)
+
+
+def measurement(name, value, code=None, meaning=None):
+    item = Item(ConceptNameCodeSequence=[Item(CodeMeaning=name)], NumericValue=value)
+    if code or meaning:
+        item.MeasurementUnitsCodeSequence = [Item(CodeValue=code, CodeMeaning=meaning)]
+    return item
+
+
+def plotter(*annotations):
+    p = ECGPlotter.__new__(ECGPlotter)
+    p.reader = Item(dicom=Item(WaveformAnnotationSequence=list(annotations)))
+    return p
+
+
+def header(*annotations):
+    rate, rr = plotter(*annotations)._legend().split('\n')[:2]
+    return rate.split(': ')[1], rr.split(': ')[1]
+
+
+@pytest.mark.parametrize('value, code, meaning, expected', [
+    ('800', 'ms', 'milliseconds', ('75.0 BPM', '800 ms')),
+    ('0.8', 's', 'seconds', ('75.0 BPM', '0.8 s')),
+    ('800', 'MSEC', None, ('75.0 BPM', '800 ms')),
+    # code from another scheme: fall back to its meaning
+    ('800', '258674000', 'milliseconds', ('75.0 BPM', '800 ms')),
+    ('800', None, None, ('(unknown) BPM', '(unknown)')),
+    ('0.013', 'min', 'minutes', ('(unknown) BPM', '(unknown)')),
+    (None, 'ms', None, ('(unknown) BPM', '(unknown)')),
+    ('0', 'ms', None, ('(unknown) BPM', '0 ms')),
+    ('-800', 'ms', None, ('(unknown) BPM', '-800 ms')),
+])
+def test_rr_and_derived_rate(value, code, meaning, expected):
+    assert header(measurement('RR Interval', value, code, meaning)) == expected
+
+
+def test_no_rr():
+    assert header(measurement('PR Interval', '160', 'ms')) == ('(unknown) BPM', '(unknown)')
+
+
+def test_device_rate_wins():
+    assert header(measurement('RR Interval', '800', 'ms'),
+                  measurement('VRate', '72')) == ('72.0 BPM', '800 ms')
+
+
+@pytest.mark.parametrize('interpretation, notice, expected', [
+    (False, False, ''),
+    (True, False, 'SINUS RHYTHM'),
+    (False, True, NO_DIAGNOSTIC_USE_TEXT),
+    (True, True, NO_DIAGNOSTIC_USE_TEXT + '\nSINUS RHYTHM'),
+])
+def test_notice(interpretation, notice, expected):
+    p = plotter(Item(UnformattedTextValue='SINUS RHYTHM'))
+    assert p._interpretation_text(interpretation, notice) == expected
+
+
+def test_wrap_and_cap():
+    lines = plotter(Item(UnformattedTextValue='word ' * 200))._interpretation_text(True, True).split('\n')
+    assert len(lines) == INTERPRETATION_MAX_LINES
+    assert max(map(len, lines)) <= INTERPRETATION_WRAP_WIDTH
+    assert lines[0] == NO_DIAGNOSTIC_USE_TEXT and lines[-1].endswith('…')
+
+
+def test_text_at_cap_is_not_marked():
+    text = '\n'.join('abcdefghij'[:INTERPRETATION_MAX_LINES])
+    assert plotter(Item(UnformattedTextValue=text))._interpretation_text(True, False) == text
+
+
+@pytest.mark.parametrize('paper', ['a4', 'letter'])
+def test_header_stays_on_page_and_off_grid(paper):
+    with ECG(SAMPLE, paper=paper) as ecg:
+        ecg.dicom.WaveformAnnotationSequence.append(Item(UnformattedTextValue='ABNORMAL ECG ' * 60))
+        ecg.draw('3x4_1', interpretation=True, no_diagnostic_use=True)
+        fig = ecg._plotter.fig
+        fig.canvas.draw()
+        for text in fig.texts[:3]:
+            box = text.get_window_extent()
+            assert box.y0 / fig.bbox.height > ecg._plotter._plot_top
+            assert box.y1 <= fig.bbox.height and box.x1 <= fig.bbox.width
+
+
+@pytest.mark.parametrize('flags', [[], ['--interpretation'], ['--no-diagnostic-use'],
+                                   ['--interpretation', '--no-diagnostic-use']])
+def test_cli(flags, tmp_path):
+    out = tmp_path / 'ecg.svg'
+    subprocess.run([sys.executable, os.path.join(ROOT, 'dicom-ecg-plot'), SAMPLE,
+                    '--output', str(out)] + flags, check=True, cwd=ROOT)
+    assert (NO_DIAGNOSTIC_USE_TEXT in out.read_text()) == ('--no-diagnostic-use' in flags)

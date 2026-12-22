@@ -31,6 +31,7 @@ _ = lang.gettext
 
 # Down here the translated words
 ventr_freq = _('Ventr. Freq.')
+rr_interval = _('RR Interval')
 pr_interval = _('PR Interval')
 qrs_duration = _('QRS Duration')
 qt_qtc = _('QT/QTc')

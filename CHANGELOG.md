@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- RR Interval in the measurements header, in the unit stored in the file
+- `--no-diagnostic-use` option / `ECG.draw(no_diagnostic_use=True)`
+- Tests for the header measurements and interpretation block
+
+### Changed
+- Ventricular rate is derived from RR Interval only when the file states its unit (ms or s); otherwise it shows `(unknown)`
+- Interpretation text is wrapped at 80 characters and capped at 7 lines
+
 ---
 
 ## [1.4.1] — 2026-04-28

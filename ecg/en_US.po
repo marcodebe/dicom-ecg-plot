@@ -21,6 +21,10 @@ msgstr ""
 msgid "Ventr. Freq."
 msgstr "Ventr. Freq."
 
+#: i18n.py
+msgid "RR Interval"
+msgstr "RR Interval"
+
 #: locale.py:6
 msgid "PR Interval"
 msgstr "PR Interval"

@@ -3,8 +3,8 @@
 """ECG Conversion Tool
 
 Usage:
-    dicom-ecg-plot <inputfile> [--layout=LAYOUT] [--paper=PAPER] [--output=FILE|--format=FMT] [--minor-grid] [--interpretation]
-    dicom-ecg-plot <stu> <ser> <obj> [--layout=LAYOUT] [--paper=PAPER] [--output=FILE|--format=FMT] [--minor-grid] [--interpretation]
+    dicom-ecg-plot <inputfile> [--layout=LAYOUT] [--paper=PAPER] [--output=FILE|--format=FMT] [--minor-grid] [--interpretation] [--no-diagnostic-use]
+    dicom-ecg-plot <stu> <ser> <obj> [--layout=LAYOUT] [--paper=PAPER] [--output=FILE|--format=FMT] [--minor-grid] [--interpretation] [--no-diagnostic-use]
     dicom-ecg-plot --help
 
 Options:
@@ -18,6 +18,8 @@ Options:
     -f FMT --format=FMT        Output format.
     --minor-grid               Draw minor axis grid (1mm).
     --interpretation           Show "Automated ECG interpretation"
+    --no-diagnostic-use        Prepend "NOT FOR DIAGNOSTIC USE." to the
+                               interpretation block.
 
 Valid layouts are: 3x4_1, 3x4, 12x1
 
@@ -33,10 +35,12 @@ import sys
 
 
 def convert(source, layout, outformat, outputfile,
-            minor_axis=False, interpretation=False, paper='a4'):
+            minor_axis=False, interpretation=False, no_diagnostic_use=False,
+            paper='a4'):
 
     ecg = ECG(source, paper=paper)
-    ecg.draw(layout, 10, minor_axis, interpretation=interpretation)
+    ecg.draw(layout, 10, minor_axis,
+             interpretation=interpretation, no_diagnostic_use=no_diagnostic_use)
     return ecg.save(outformat=outformat, outputfile=outputfile)
 
 
@@ -52,6 +56,7 @@ if __name__ == '__main__':
     layout = arguments['--layout']
     minor_axis = arguments['--minor-grid']
     interpretation = arguments['--interpretation']
+    no_diagnostic_use = arguments['--no-diagnostic-use']
     paper = arguments['--paper']
 
     if inputfile:
@@ -61,7 +66,7 @@ if __name__ == '__main__':
 
     try:
         output = convert(source, layout, outformat, outputfile,
-                         minor_axis, interpretation, paper)
+                         minor_axis, interpretation, no_diagnostic_use, paper)
     except (ECGReadFileError, ValueError) as e:
         sys.exit(f"Error: {e}")
 
