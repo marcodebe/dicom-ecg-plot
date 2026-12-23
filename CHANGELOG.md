@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 - Ventricular rate and RR Interval: stored values are used first; if only one is present the other is calculated from it, but only when the file states a recognised unit. Otherwise `(unknown)` is shown
+- A calculated ventricular rate is rounded to a whole number
 - English label `Ventr. Freq.` is now `Heart Rate`
 - Interpretation text is wrapped at 80 characters and capped at 7 lines
 - P-R-T axis values are separated by ` - `, with `?` for a missing value

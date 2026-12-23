@@ -40,11 +40,11 @@ def header(*annotations):
 
 
 @pytest.mark.parametrize('value, code, meaning, expected', [
-    ('800', 'ms', 'milliseconds', ('75.0 BPM', '800 ms')),
-    ('0.8', 's', 'seconds', ('75.0 BPM', '0.8 s')),
-    ('800', 'MSEC', None, ('75.0 BPM', '800 ms')),
+    ('800', 'ms', 'milliseconds', ('75 BPM', '800 ms')),
+    ('0.8', 's', 'seconds', ('75 BPM', '0.8 s')),
+    ('800', 'MSEC', None, ('75 BPM', '800 ms')),
     # code from another scheme: fall back to its meaning
-    ('800', '258674000', 'milliseconds', ('75.0 BPM', '800 ms')),
+    ('800', '258674000', 'milliseconds', ('75 BPM', '800 ms')),
     ('800', None, None, ('(unknown) BPM', '(unknown)')),
     ('0.013', 'min', 'minutes', ('(unknown) BPM', '(unknown)')),
     (None, 'ms', None, ('(unknown) BPM', '(unknown)')),
@@ -53,6 +53,11 @@ def header(*annotations):
 ])
 def test_rr_and_derived_rate(value, code, meaning, expected):
     assert header(measurement('RR Interval', value, code, meaning)) == expected
+
+
+@pytest.mark.parametrize('rr, rate', [('982', '61 BPM'), ('1153', '52 BPM'), ('810', '74 BPM')])
+def test_calculated_rate_is_a_whole_number(rr, rate):
+    assert header(measurement('RR Interval', rr, 'ms'))[0] == rate
 
 
 def test_no_rr():
@@ -89,7 +94,7 @@ def test_rr_not_calculated_without_rate_unit(unit):
 
 def test_zero_rate_is_not_a_measurement():
     assert header(measurement('Ventricular Heart Rate', '0', '/min'),
-                  measurement('RR Interval', '800', 'ms')) == ('75.0 BPM', '800 ms')
+                  measurement('RR Interval', '800', 'ms')) == ('75 BPM', '800 ms')
 
 
 def test_atrial_rate_is_not_used():

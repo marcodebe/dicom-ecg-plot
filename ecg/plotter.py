@@ -430,7 +430,7 @@ class ECGPlotter:
         if rate_value:
             rate_text = self._num(rate)
         elif rr_value and rr_unit:
-            rate_text = f"{(60000.0 if rr_unit == 'ms' else 60.0) / rr_value:.1f}"
+            rate_text = f"{(60000.0 if rr_unit == 'ms' else 60.0) / rr_value:.0f}"
 
         if rr_value and rr_unit:
             rr_text = f"{self._num(rr)} {rr_unit}"
