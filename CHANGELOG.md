@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 - Ventricular rate is derived from RR Interval only when the file states its unit (ms or s); otherwise it shows `(unknown)`
 - Interpretation text is wrapped at 80 characters and capped at 7 lines
+- P-R-T axis values are separated by ` - `, with `?` for a missing value
+
+### Fixed
+- QRS axis was blank when the file names it `R Axis` or `QRS axis` (the DICOM CID 3229 spelling); axes are now also recognised by code, and measurement names regardless of case
 
 ---
 

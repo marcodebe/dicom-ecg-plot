@@ -317,6 +317,31 @@ class ECGPlotter:
         's': 's', 'sec': 's', 'second': 's', 'seconds': 's',
     }
 
+    # Header measurements, looked up by name regardless of case: DICOM CID 3229
+    # spells them 'QRS axis' and 'T axis', vendors often 'QRS Axis' and 'T Axis'.
+    _MEASUREMENTS = {
+        name.lower(): name for name in (
+            'QT Interval', 'QTc Interval', 'RR Interval', 'VRate',
+            'QRS Duration', 'QRS Axis', 'R Axis', 'T Axis', 'P Axis', 'PR Interval',
+        )
+    }
+
+    # Axis codes (MDC, SCPECG), which identify an axis whatever its name
+    _AXIS_CODES = {
+        '2:16128': 'P Axis', '5.10.3-11': 'P Axis',
+        '2:16132': 'QRS Axis', '5.10.3-13': 'QRS Axis',
+        '2:16136': 'T Axis', '5.10.3-15': 'T Axis',
+    }
+
+    @classmethod
+    def _measurement_name(cls, concept) -> str | None:
+        """Return the header measurement a concept code stands for, if any."""
+        code = str(getattr(concept, 'CodeValue', None) or '').strip()
+        if code in cls._AXIS_CODES:
+            return cls._AXIS_CODES[code]
+        meaning = str(getattr(concept, 'CodeMeaning', None) or '')
+        return cls._MEASUREMENTS.get(' '.join(meaning.split()).lower())
+
     def _legend(self):
         """Return a formatted string of ECG interval/axis measurements."""
         dicom = self.reader.dicom
@@ -326,13 +351,15 @@ class ECGPlotter:
         ecgdata = {}
         for was in dicom.WaveformAnnotationSequence:
             if was.get('ConceptNameCodeSequence'):
-                cncs = was.ConceptNameCodeSequence[0]
-                if cncs.CodeMeaning in (
-                    'QT Interval', 'QTc Interval', 'RR Interval', 'VRate',
-                    'QRS Duration', 'QRS Axis', 'T Axis', 'P Axis', 'PR Interval',
-                ):
-                    # Keep the annotation item so its units stay reachable
-                    ecgdata[cncs.CodeMeaning] = was
+                name = self._measurement_name(was.ConceptNameCodeSequence[0])
+                # An empty annotation must not hide one that has a value.
+                # Keep the annotation item so its units stay reachable.
+                if name and self._num(was):
+                    ecgdata[name] = was
+
+        # Some devices call the QRS axis 'R Axis'
+        qrs_axis = ecgdata.get('QRS Axis', ecgdata.get('R Axis'))
+        axes = (ecgdata.get('P Axis'), qrs_axis, ecgdata.get('T Axis'))
 
         # Ventricular rate: device value, else derived from RR Interval
         try:
@@ -346,7 +373,7 @@ class ECGPlotter:
             f"{i18n.pr_interval}: {self._num(ecgdata.get('PR Interval'))} ms\n"
             f"{i18n.qrs_duration}: {self._num(ecgdata.get('QRS Duration'))} ms\n"
             f"{i18n.qt_qtc}: {self._num(ecgdata.get('QT Interval'))}/{self._num(ecgdata.get('QTc Interval'))} ms\n"
-            f"{i18n.prt_axis}: {self._num(ecgdata.get('P Axis'))} {self._num(ecgdata.get('QRS Axis'))} {self._num(ecgdata.get('T Axis'))}"
+            f"{i18n.prt_axis}: {' - '.join(self._num(axis) or '?' for axis in axes)}"
         )
 
     @classmethod
@@ -368,12 +395,8 @@ class ECGPlotter:
     @staticmethod
     def _num(annotation) -> str:
         """Display string for a numeric annotation, '' if absent."""
-        if annotation is None:
-            return ''
-        try:
-            return str(annotation.NumericValue)
-        except AttributeError:
-            return ''
+        value = getattr(annotation, 'NumericValue', None)
+        return '' if value is None else str(value)
 
     def _rr_interval(self, rr_annotation) -> str:
         """Format the header RR Interval: '800 ms' / '0.8 s' / '(unknown)'."""

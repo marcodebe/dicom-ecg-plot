@@ -64,6 +64,33 @@ def test_device_rate_wins():
                   measurement('VRate', '72')) == ('72.0 BPM', '800 ms')
 
 
+def axis(name, value, code=None):
+    item = measurement(name, value)
+    item.ConceptNameCodeSequence[0].CodeValue = code
+    return item
+
+
+P, T = axis('P Axis', '74'), axis('T Axis', '57')
+
+
+@pytest.mark.parametrize('annotations, expected', [
+    ([P, axis('QRS Axis', '52'), T], '74 - 52 - 57'),
+    ([P, axis('R Axis', '52'), T], '74 - 52 - 57'),
+    ([P, axis('QRS axis', '52'), axis('T axis', '57')], '74 - 52 - 57'),
+    ([P, axis('Frontal axis', '52', '2:16132'), T], '74 - 52 - 57'),
+    ([P, axis('QRS Axis', '-30'), T], '74 - -30 - 57'),
+    ([P, axis('QRS Axis', '0'), T], '74 - 0 - 57'),
+    ([P, T], '74 - ? - 57'),
+    ([axis('QRS Axis', '52'), T], '? - 52 - 57'),
+    ([P, axis('QRS Axis', None), T], '74 - ? - 57'),
+    # an empty duplicate does not hide the value; QRS Axis beats R Axis
+    ([P, axis('QRS Axis', '52'), axis('QRS Axis', None), T], '74 - 52 - 57'),
+    ([P, axis('QRS Axis', '52'), axis('R Axis', '10'), T], '74 - 52 - 57'),
+])
+def test_axes(annotations, expected):
+    assert plotter(*annotations)._legend().split('\n')[-1].split(': ')[1] == expected
+
+
 @pytest.mark.parametrize('interpretation, notice, expected', [
     (False, False, ''),
     (True, False, 'SINUS RHYTHM'),
