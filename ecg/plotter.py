@@ -317,17 +317,25 @@ class ECGPlotter:
         's': 's', 'sec': 's', 'second': 's', 'seconds': 's',
     }
 
+    # Recognised units for a heart rate
+    _RATE_UNITS = dict.fromkeys((
+        '/min', '1/min', 'min-1', 'bpm', 'beats/min', 'beats/minute',
+        'beats per minute', 'per minute',
+    ), 'bpm')
+
     # Header measurements, looked up by name regardless of case: DICOM CID 3229
     # spells them 'QRS axis' and 'T axis', vendors often 'QRS Axis' and 'T Axis'.
     _MEASUREMENTS = {
         name.lower(): name for name in (
             'QT Interval', 'QTc Interval', 'RR Interval', 'VRate',
+            'Ventricular Heart Rate', 'Heart Rate',
             'QRS Duration', 'QRS Axis', 'R Axis', 'T Axis', 'P Axis', 'PR Interval',
         )
     }
 
-    # Axis codes (MDC, SCPECG), which identify an axis whatever its name
-    _AXIS_CODES = {
+    # Codes (MDC, SCPECG) that identify a measurement whatever its name
+    _CODES = {
+        '5.10.2.5-1': 'Ventricular Heart Rate',
         '2:16128': 'P Axis', '5.10.3-11': 'P Axis',
         '2:16132': 'QRS Axis', '5.10.3-13': 'QRS Axis',
         '2:16136': 'T Axis', '5.10.3-15': 'T Axis',
@@ -337,8 +345,8 @@ class ECGPlotter:
     def _measurement_name(cls, concept) -> str | None:
         """Return the header measurement a concept code stands for, if any."""
         code = str(getattr(concept, 'CodeValue', None) or '').strip()
-        if code in cls._AXIS_CODES:
-            return cls._AXIS_CODES[code]
+        if code in cls._CODES:
+            return cls._CODES[code]
         meaning = str(getattr(concept, 'CodeMeaning', None) or '')
         return cls._MEASUREMENTS.get(' '.join(meaning.split()).lower())
 
@@ -361,36 +369,46 @@ class ECGPlotter:
         qrs_axis = ecgdata.get('QRS Axis', ecgdata.get('R Axis'))
         axes = (ecgdata.get('P Axis'), qrs_axis, ecgdata.get('T Axis'))
 
-        # Ventricular rate: device value, else derived from RR Interval
-        try:
-            vrate = float(ecgdata['VRate'].NumericValue)
-        except (KeyError, TypeError, ValueError, AttributeError):
-            vrate = self._estimate_ventricular_rate(ecgdata.get('RR Interval'))
+        # First usable ventricular rate; an atrial rate is never used
+        rate = next((ecgdata[name] for name in ('Ventricular Heart Rate', 'VRate', 'Heart Rate')
+                     if self._positive(ecgdata.get(name))), None)
+        vrate, rr_interval = self._heart_rate_and_rr(rate, ecgdata.get('RR Interval'))
 
         return (
             f"{i18n.ventr_freq}: {vrate} BPM\n"
-            f"{i18n.rr_interval}: {self._rr_interval(ecgdata.get('RR Interval'))}\n"
+            f"{i18n.rr_interval}: {rr_interval}\n"
             f"{i18n.pr_interval}: {self._num(ecgdata.get('PR Interval'))} ms\n"
             f"{i18n.qrs_duration}: {self._num(ecgdata.get('QRS Duration'))} ms\n"
             f"{i18n.qt_qtc}: {self._num(ecgdata.get('QT Interval'))}/{self._num(ecgdata.get('QTc Interval'))} ms\n"
             f"{i18n.prt_axis}: {' - '.join(self._num(axis) or '?' for axis in axes)}"
         )
 
-    @classmethod
-    def _time_unit(cls, annotation) -> str | None:
-        """Return 'ms' or 's' for a numeric annotation, None if unrecognised.
+    @staticmethod
+    def _unit(annotation, known: dict[str, str]) -> str | None:
+        """Return the annotation's unit as named in `known`, None if not there.
 
         Reads Measurement Units Code Sequence (0040,08EA). CodeValue is tried
         first, then CodeMeaning for files using a non-UCUM coding scheme.
+        UCUM comments are ignored: '{H.B.}/min' is '/min'.
         """
         seq = getattr(annotation, 'MeasurementUnitsCodeSequence', None)
         if not seq:
             return None
         for attr in ('CodeValue', 'CodeMeaning'):
-            token = str(getattr(seq[0], attr, None) or '').strip().lower()
-            if token in cls._TIME_UNITS:
-                return cls._TIME_UNITS[token]
+            token = str(getattr(seq[0], attr, None) or '')
+            token = re.sub(r'\{.*?\}', '', token).strip().lower()
+            if token in known:
+                return known[token]
         return None
+
+    @staticmethod
+    def _positive(annotation) -> float | None:
+        """Numeric value of an annotation, None if absent or not above zero."""
+        try:
+            value = float(annotation.NumericValue)
+        except (TypeError, ValueError, AttributeError):
+            return None
+        return value if value > 0 else None
 
     @staticmethod
     def _num(annotation) -> str:
@@ -398,34 +416,28 @@ class ECGPlotter:
         value = getattr(annotation, 'NumericValue', None)
         return '' if value is None else str(value)
 
-    def _rr_interval(self, rr_annotation) -> str:
-        """Format the header RR Interval: '800 ms' / '0.8 s' / '(unknown)'."""
-        if rr_annotation is None:
-            return "(unknown)"
-        value = getattr(rr_annotation, 'NumericValue', None)
-        if value is None:
-            return "(unknown)"
-        unit = self._time_unit(rr_annotation)
-        if unit is None:
-            return "(unknown)"
-        return f"{value} {unit}"
+    def _heart_rate_and_rr(self, rate, rr) -> tuple[str, str]:
+        """Return the header's ventricular rate (BPM) and RR Interval.
 
-    def _estimate_ventricular_rate(self, rr_annotation) -> str:
-        """Derive ventricular rate (BPM) from a stored RR Interval annotation.
-
-        Only derives a rate when the annotation carries a recognised time
-        unit (ms or s); otherwise returns '(unknown)' rather than guessing.
+        Stored values are shown as they are. If only one is usable, the other
+        is calculated from it, provided the file states a recognised unit.
+        Anything else is '(unknown)' rather than a guess.
         """
-        try:
-            rr = float(rr_annotation.NumericValue)
-        except (TypeError, ValueError, AttributeError):
-            return "(unknown)"
+        rate_value, rr_value = self._positive(rate), self._positive(rr)
+        rr_unit = self._unit(rr, self._TIME_UNITS)
+        rate_text = rr_text = "(unknown)"
 
-        unit = self._time_unit(rr_annotation)
-        if unit is None or not rr > 0:
-            return "(unknown)"
-        bpm = (60000.0 if unit == 'ms' else 60.0) / rr
-        return f"{bpm:.1f}"
+        if rate_value:
+            rate_text = self._num(rate)
+        elif rr_value and rr_unit:
+            rate_text = f"{(60000.0 if rr_unit == 'ms' else 60.0) / rr_value:.1f}"
+
+        if rr_value and rr_unit:
+            rr_text = f"{self._num(rr)} {rr_unit}"
+        elif rate_value and self._unit(rate, self._RATE_UNITS):
+            rr_text = f"{60000.0 / rate_value:.0f} ms"
+
+        return rate_text, rr_text
 
     # ------------------------------------------------------------------
     # Interpretation text block

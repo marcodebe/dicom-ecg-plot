@@ -14,11 +14,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Tests for the header measurements and interpretation block
 
 ### Changed
-- Ventricular rate is derived from RR Interval only when the file states its unit (ms or s); otherwise it shows `(unknown)`
+- Ventricular rate and RR Interval: stored values are used first; if only one is present the other is calculated from it, but only when the file states a recognised unit. Otherwise `(unknown)` is shown
+- English label `Ventr. Freq.` is now `Heart Rate`
 - Interpretation text is wrapped at 80 characters and capped at 7 lines
 - P-R-T axis values are separated by ` - `, with `?` for a missing value
 
 ### Fixed
+- Stored heart rate was ignored when named `Ventricular Heart Rate` (e.g. GE MAC 5)
 - QRS axis was blank when the file names it `R Axis` or `QRS axis` (the DICOM CID 3229 spelling); axes are now also recognised by code, and measurement names regardless of case
 
 ---

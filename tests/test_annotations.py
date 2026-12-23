@@ -48,8 +48,8 @@ def header(*annotations):
     ('800', None, None, ('(unknown) BPM', '(unknown)')),
     ('0.013', 'min', 'minutes', ('(unknown) BPM', '(unknown)')),
     (None, 'ms', None, ('(unknown) BPM', '(unknown)')),
-    ('0', 'ms', None, ('(unknown) BPM', '0 ms')),
-    ('-800', 'ms', None, ('(unknown) BPM', '-800 ms')),
+    ('0', 'ms', None, ('(unknown) BPM', '(unknown)')),
+    ('-800', 'ms', None, ('(unknown) BPM', '(unknown)')),
 ])
 def test_rr_and_derived_rate(value, code, meaning, expected):
     assert header(measurement('RR Interval', value, code, meaning)) == expected
@@ -59,15 +59,69 @@ def test_no_rr():
     assert header(measurement('PR Interval', '160', 'ms')) == ('(unknown) BPM', '(unknown)')
 
 
-def test_device_rate_wins():
-    assert header(measurement('RR Interval', '800', 'ms'),
-                  measurement('VRate', '72')) == ('72.0 BPM', '800 ms')
-
-
-def axis(name, value, code=None):
-    item = measurement(name, value)
+def coded(name, value, code=None, unit=None):
+    item = measurement(name, value, unit)
     item.ConceptNameCodeSequence[0].CodeValue = code
     return item
+
+
+axis = coded
+
+
+@pytest.mark.parametrize('name', ['VRate', 'Ventricular Heart Rate', 'Heart Rate'])
+def test_device_rate_wins(name):
+    assert header(measurement('RR Interval', '800', 'ms'),
+                  measurement(name, '72')) == ('72 BPM', '800 ms')
+
+
+@pytest.mark.parametrize('unit', ['/min', '{H.B.}/min', '{beats}/min', 'bpm', 'BPM'])
+def test_rr_calculated_from_rate(unit):
+    assert header(measurement('VRate', '52', unit)) == ('52 BPM', '1154 ms')
+    # an RR without a unit cannot be shown, so it is calculated too
+    assert header(measurement('VRate', '52', unit),
+                  measurement('RR Interval', '1153')) == ('52 BPM', '1154 ms')
+
+
+@pytest.mark.parametrize('unit', [None, 'Hz'])
+def test_rr_not_calculated_without_rate_unit(unit):
+    assert header(measurement('VRate', '52', unit)) == ('52 BPM', '(unknown)')
+
+
+def test_zero_rate_is_not_a_measurement():
+    assert header(measurement('Ventricular Heart Rate', '0', '/min'),
+                  measurement('RR Interval', '800', 'ms')) == ('75.0 BPM', '800 ms')
+
+
+def test_atrial_rate_is_not_used():
+    assert header(coded('Atrial Heart Rate', '300', '5.10.2.5-3', '/min')) == ('(unknown) BPM', '(unknown)')
+
+
+def test_ge_mac5():
+    """Measurements as stored by a GE MAC 5 A4."""
+    lines = plotter(
+        coded('Ventricular Heart Rate', '52', '5.10.2.5-1', '/min'),
+        coded('Atrial Heart Rate', '53', '5.10.2.5-3', '/min'),
+        coded('PR Interval', '144', '5.13.5-7', 'ms'),
+        coded('QRS Duration', '106', '5.13.5-9', 'ms'),
+        coded('QT Interval', '416', '5.13.5-11', 'ms'),
+        coded('RR Interval', '1153', '5.10.2.1-3', 'ms'),
+        coded('QTc Interval', '386', '5.10.2.5-5', 'ms'),
+        coded('QTc Bazett', '387', '2:15880', 'ms'),
+        coded('P Axis', '3', '5.10.3-11', 'deg'),
+        coded('R Axis', '74', '5.10.3-13', 'deg'),
+        coded('T Axis', '46', '5.10.3-15', 'deg'),
+    )._legend().split('\n')
+    assert [line.split(': ')[1] for line in lines] == [
+        '52 BPM', '1153 ms', '144 ms', '106 ms', '416/386 ms', '3 - 74 - 46']
+
+
+def test_rate_label():
+    code = 'from ecg import i18n; print(i18n.ventr_freq)'
+    for lang, label in (('en_US', 'Heart Rate'), ('it_IT', 'Freq. Ventr.')):
+        env = dict(os.environ, LANGUAGE=lang, LC_ALL=lang + '.UTF-8')
+        out = subprocess.run([sys.executable, '-W', 'ignore', '-c', code],
+                             env=env, cwd=ROOT, capture_output=True, text=True, check=True)
+        assert out.stdout.strip() == label
 
 
 P, T = axis('P Axis', '74'), axis('T Axis', '57')
