@@ -8,6 +8,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- RR Interval in the measurements header, in the unit stored in the file
+- `--no-diagnostic-use` option / `ECG.draw(no_diagnostic_use=True)`
+- Tests for the header measurements and interpretation block
+
+### Changed
+- Ventricular rate and RR Interval: stored values are used first; if only one is present the other is calculated from it, but only when the file states a recognised unit. Otherwise `(unknown)` is shown
+- A calculated ventricular rate is rounded to a whole number
+- English label `Ventr. Freq.` is now `Heart Rate`
+- Interpretation text is wrapped at 80 characters and capped at 7 lines
+- P-R-T axis values are separated by ` - `, with `?` for a missing value
+
+### Fixed
+- Stored heart rate was ignored when named `Ventricular Heart Rate` (e.g. GE MAC 5)
+- QRS axis was blank when the file names it `R Axis` or `QRS axis` (the DICOM CID 3229 spelling); axes are now also recognised by code, and measurement names regardless of case
+
 ---
 
 ## [1.4.1] — 2026-04-28

@@ -76,6 +76,7 @@ dicom-ecg-plot --help
 | `--format=FMT` | Explicit output format (used when no output file is given) | — |
 | `--minor-grid` | Draw 1 mm minor grid in addition to the default 5 mm grid | off |
 | `--interpretation` | Include automated ECG interpretation text, if present in DICOM | off |
+| `--no-diagnostic-use` | Show "NOT FOR DIAGNOSTIC USE." above the interpretation text (also without `--interpretation`) | off |
 
 ### Output formats
 
@@ -139,6 +140,7 @@ with ECG({'stu': '<studyUID>', 'ser': '<seriesUID>', 'obj': '<objectUID>'}) as e
 | `mm_mv` | `float` | `10.0` | Amplitude scale in mm/mV |
 | `minor_axis` | `bool` | `False` | Draw 1 mm minor grid |
 | `interpretation` | `bool` | `False` | Show automated interpretation text |
+| `no_diagnostic_use` | `bool` | `False` | Show the "NOT FOR DIAGNOSTIC USE." notice |
 
 ---
 

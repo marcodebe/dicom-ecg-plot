@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import re
 import os
+import textwrap
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -31,6 +32,7 @@ from .constants import (
     DURATION_BOTTOM_X, INSTITUTION_BOTTOM_X, FILTER_BOTTOM_X, INFO_BOTTOM_Y,
     LEAD_LABEL_H_OFFSET, LEAD_LABEL_V_RATIO, SEPARATOR_V_RATIO, SEPARATOR_HEIGHT,
     LEAD_LABELS,
+    INTERPRETATION_WRAP_WIDTH, INTERPRETATION_MAX_LINES, NO_DIAGNOSTIC_USE_TEXT,
 )
 
 try:
@@ -254,13 +256,14 @@ class ECGPlotter:
     # ------------------------------------------------------------------
     # Patient / acquisition info
 
-    def _print_info(self, interpretation):
+    def _print_info(self, interpretation, no_diagnostic_use):
         """Render patient info, ECG metrics and signal parameters onto the figure."""
         plt.figtext(INFO_TOP_X, INFO_TOP_Y, self._format_patient_info(), fontsize=TEXT_FONTSIZE)
         plt.figtext(LEGEND_TOP_X, INFO_TOP_Y, self._legend(), fontsize=TEXT_FONTSIZE)
 
-        if interpretation:
-            plt.figtext(INTERPRETATION_TOP_X, INFO_TOP_Y, self._interpretation(), fontsize=TEXT_FONTSIZE)
+        interp_text = self._interpretation_text(interpretation, no_diagnostic_use)
+        if interp_text:
+            plt.figtext(INTERPRETATION_TOP_X, INFO_TOP_Y, interp_text, fontsize=TEXT_FONTSIZE)
 
         plt.figtext(DURATION_BOTTOM_X, INFO_BOTTOM_Y, self._format_signal_info(), fontsize=TEXT_FONTSIZE)
         plt.figtext(INSTITUTION_BOTTOM_X, INFO_BOTTOM_Y, self._format_institution_info(), fontsize=TEXT_FONTSIZE)
@@ -307,6 +310,46 @@ class ECGPlotter:
     # ------------------------------------------------------------------
     # ECG annotation data
 
+    # Recognised time units for numeric waveform annotations, normalised to
+    # their display form. RR intervals are never measured in minutes.
+    _TIME_UNITS = {
+        'ms': 'ms', 'msec': 'ms', 'millisecond': 'ms', 'milliseconds': 'ms',
+        's': 's', 'sec': 's', 'second': 's', 'seconds': 's',
+    }
+
+    # Recognised units for a heart rate
+    _RATE_UNITS = dict.fromkeys((
+        '/min', '1/min', 'min-1', 'bpm', 'beats/min', 'beats/minute',
+        'beats per minute', 'per minute',
+    ), 'bpm')
+
+    # Header measurements, looked up by name regardless of case: DICOM CID 3229
+    # spells them 'QRS axis' and 'T axis', vendors often 'QRS Axis' and 'T Axis'.
+    _MEASUREMENTS = {
+        name.lower(): name for name in (
+            'QT Interval', 'QTc Interval', 'RR Interval', 'VRate',
+            'Ventricular Heart Rate', 'Heart Rate',
+            'QRS Duration', 'QRS Axis', 'R Axis', 'T Axis', 'P Axis', 'PR Interval',
+        )
+    }
+
+    # Codes (MDC, SCPECG) that identify a measurement whatever its name
+    _CODES = {
+        '5.10.2.5-1': 'Ventricular Heart Rate',
+        '2:16128': 'P Axis', '5.10.3-11': 'P Axis',
+        '2:16132': 'QRS Axis', '5.10.3-13': 'QRS Axis',
+        '2:16136': 'T Axis', '5.10.3-15': 'T Axis',
+    }
+
+    @classmethod
+    def _measurement_name(cls, concept) -> str | None:
+        """Return the header measurement a concept code stands for, if any."""
+        code = str(getattr(concept, 'CodeValue', None) or '').strip()
+        if code in cls._CODES:
+            return cls._CODES[code]
+        meaning = str(getattr(concept, 'CodeMeaning', None) or '')
+        return cls._MEASUREMENTS.get(' '.join(meaning.split()).lower())
+
     def _legend(self):
         """Return a formatted string of ECG interval/axis measurements."""
         dicom = self.reader.dicom
@@ -316,50 +359,134 @@ class ECGPlotter:
         ecgdata = {}
         for was in dicom.WaveformAnnotationSequence:
             if was.get('ConceptNameCodeSequence'):
-                cncs = was.ConceptNameCodeSequence[0]
-                if cncs.CodeMeaning in (
-                    'QT Interval', 'QTc Interval', 'RR Interval', 'VRate',
-                    'QRS Duration', 'QRS Axis', 'T Axis', 'P Axis', 'PR Interval',
-                ):
-                    ecgdata[cncs.CodeMeaning] = str(was.NumericValue)
+                name = self._measurement_name(was.ConceptNameCodeSequence[0])
+                # An empty annotation must not hide one that has a value.
+                # Keep the annotation item so its units stay reachable.
+                if name and self._num(was):
+                    ecgdata[name] = was
 
-        try:
-            vrate = float(ecgdata.get('VRate'))
-        except (TypeError, ValueError):
-            try:
-                vrate = f"{60.0 / self.reader.duration * self.reader.samples / float(ecgdata.get('RR Interval')):.1f}"
-            except (TypeError, ValueError, ZeroDivisionError):
-                vrate = "(unknown)"
+        # Some devices call the QRS axis 'R Axis'
+        qrs_axis = ecgdata.get('QRS Axis', ecgdata.get('R Axis'))
+        axes = (ecgdata.get('P Axis'), qrs_axis, ecgdata.get('T Axis'))
 
-        ret_str = (
+        # First usable ventricular rate; an atrial rate is never used
+        rate = next((ecgdata[name] for name in ('Ventricular Heart Rate', 'VRate', 'Heart Rate')
+                     if self._positive(ecgdata.get(name))), None)
+        vrate, rr_interval = self._heart_rate_and_rr(rate, ecgdata.get('RR Interval'))
+
+        return (
             f"{i18n.ventr_freq}: {vrate} BPM\n"
-            f"{i18n.pr_interval}: {ecgdata.get('PR Interval', '')} ms\n"
-            f"{i18n.qrs_duration}: {ecgdata.get('QRS Duration', '')} ms\n"
-            f"{i18n.qt_qtc}: {ecgdata.get('QT Interval', '')}/{ecgdata.get('QTc Interval', '')} ms\n"
-            f"{i18n.prt_axis}: {ecgdata.get('P Axis', '')} {ecgdata.get('QRS Axis', '')} {ecgdata.get('T Axis', '')}"
+            f"{i18n.rr_interval}: {rr_interval}\n"
+            f"{i18n.pr_interval}: {self._num(ecgdata.get('PR Interval'))} ms\n"
+            f"{i18n.qrs_duration}: {self._num(ecgdata.get('QRS Duration'))} ms\n"
+            f"{i18n.qt_qtc}: {self._num(ecgdata.get('QT Interval'))}/{self._num(ecgdata.get('QTc Interval'))} ms\n"
+            f"{i18n.prt_axis}: {' - '.join(self._num(axis) or '?' for axis in axes)}"
         )
-        return ret_str
 
-    def _interpretation(self):
-        """Return the automatic ECG interpretation text."""
-        dicom = self.reader.dicom
-        if not hasattr(dicom, 'WaveformAnnotationSequence'):
+    @staticmethod
+    def _unit(annotation, known: dict[str, str]) -> str | None:
+        """Return the annotation's unit as named in `known`, None if not there.
+
+        Reads Measurement Units Code Sequence (0040,08EA). CodeValue is tried
+        first, then CodeMeaning for files using a non-UCUM coding scheme.
+        UCUM comments are ignored: '{H.B.}/min' is '/min'.
+        """
+        seq = getattr(annotation, 'MeasurementUnitsCodeSequence', None)
+        if not seq:
+            return None
+        for attr in ('CodeValue', 'CodeMeaning'):
+            token = str(getattr(seq[0], attr, None) or '')
+            token = re.sub(r'\{.*?\}', '', token).strip().lower()
+            if token in known:
+                return known[token]
+        return None
+
+    @staticmethod
+    def _positive(annotation) -> float | None:
+        """Numeric value of an annotation, None if absent or not above zero."""
+        try:
+            value = float(annotation.NumericValue)
+        except (TypeError, ValueError, AttributeError):
+            return None
+        return value if value > 0 else None
+
+    @staticmethod
+    def _num(annotation) -> str:
+        """Display string for a numeric annotation, '' if absent."""
+        value = getattr(annotation, 'NumericValue', None)
+        return '' if value is None else str(value)
+
+    def _heart_rate_and_rr(self, rate, rr) -> tuple[str, str]:
+        """Return the header's ventricular rate (BPM) and RR Interval.
+
+        Stored values are shown as they are. If only one is usable, the other
+        is calculated from it, provided the file states a recognised unit.
+        Anything else is '(unknown)' rather than a guess.
+        """
+        rate_value, rr_value = self._positive(rate), self._positive(rr)
+        rr_unit = self._unit(rr, self._TIME_UNITS)
+        rate_text = rr_text = "(unknown)"
+
+        if rate_value:
+            rate_text = self._num(rate)
+        elif rr_value and rr_unit:
+            rate_text = f"{(60000.0 if rr_unit == 'ms' else 60.0) / rr_value:.0f}"
+
+        if rr_value and rr_unit:
+            rr_text = f"{self._num(rr)} {rr_unit}"
+        elif rate_value and self._unit(rate, self._RATE_UNITS):
+            rr_text = f"{60000.0 / rate_value:.0f} ms"
+
+        return rate_text, rr_text
+
+    # ------------------------------------------------------------------
+    # Interpretation text block
+
+    def _interpretation_text(self, interpretation: bool, no_diagnostic_use: bool) -> str:
+        """Build the interpretation block shown in the top area of the plot.
+
+        The optional 'NOT FOR DIAGNOSTIC USE.' notice is placed first,
+        followed by the machine-generated interpretation text (if any).
+        Lines are wrapped and capped so the block stays on the page: it is
+        anchored just above the grid and grows upwards.
+        """
+        blocks = []
+        if no_diagnostic_use:
+            blocks.append(NO_DIAGNOSTIC_USE_TEXT)
+        if interpretation:
+            dicom = self.reader.dicom
+            if hasattr(dicom, 'WaveformAnnotationSequence'):
+                for note in dicom.WaveformAnnotationSequence:
+                    text = getattr(note, 'UnformattedTextValue', None)
+                    if text:
+                        blocks.append(str(text))
+        if not blocks:
             return ''
+        return self._wrap_and_cap('\n'.join(blocks))
 
+    @staticmethod
+    def _wrap_and_cap(text: str) -> str:
+        """Wrap long lines and cap the block height, marking truncation."""
         lines = []
-        for note in dicom.WaveformAnnotationSequence:
-            if hasattr(note, 'UnformattedTextValue') and note.UnformattedTextValue:
-                lines.append(note.UnformattedTextValue)
+        for line in text.split('\n'):
+            lines.extend(textwrap.wrap(line, width=INTERPRETATION_WRAP_WIDTH) or [''])
+        if len(lines) > INTERPRETATION_MAX_LINES:
+            lines = lines[:INTERPRETATION_MAX_LINES]
+            last = lines[-1]
+            if len(last) > INTERPRETATION_WRAP_WIDTH - 1:
+                last = last[:INTERPRETATION_WRAP_WIDTH - 1]
+            lines[-1] = last.rstrip() + '…'
         return '\n'.join(lines)
 
     # ------------------------------------------------------------------
     # Public interface
 
-    def draw(self, layoutid: str, mm_mv: float, minor_axis: bool, interpretation: bool) -> None:
+    def draw(self, layoutid: str, mm_mv: float, minor_axis: bool,
+             interpretation: bool = False, no_diagnostic_use: bool = False) -> None:
         """Draw grid, signals and info onto the figure."""
         self._draw_grid(minor_axis)
         self._plot_signals(layoutid, mm_mv)
-        self._print_info(interpretation)
+        self._print_info(interpretation, no_diagnostic_use)
 
     def save(self, outputfile: str | None = None, outformat: str | None = None) -> bytes | None:
         """Save figure to a file or return as bytes."""

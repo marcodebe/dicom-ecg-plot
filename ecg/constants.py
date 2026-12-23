@@ -83,3 +83,8 @@ LEAD_LABELS: dict[str, str] = {
     "5.4.5-7":  "V1",   "5.4.5-8":  "V2",   "5.4.5-9":  "V3",
     "5.4.5-10": "V4",   "5.4.5-11": "V5",   "5.4.5-12": "V6",
 }
+
+# Interpretation text block
+INTERPRETATION_WRAP_WIDTH = 80   # max characters per line
+INTERPRETATION_MAX_LINES = 7     # max lines before truncation with an ellipsis
+NO_DIAGNOSTIC_USE_TEXT = 'NOT FOR DIAGNOSTIC USE.'

@@ -30,7 +30,8 @@ lang = gettext.translation(APP_NAME, LOCAL_PATH,
 _ = lang.gettext
 
 # Down here the translated words
-ventr_freq = _('Ventr. Freq.')
+ventr_freq = _('Heart Rate')
+rr_interval = _('RR Interval')
 pr_interval = _('PR Interval')
 qrs_duration = _('QRS Duration')
 qt_qtc = _('QT/QTc')

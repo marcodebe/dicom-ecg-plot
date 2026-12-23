@@ -18,7 +18,11 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 
 #: locale.py:5
-msgid "Ventr. Freq."
+msgid "Heart Rate"
+msgstr ""
+
+#: i18n.py
+msgid "RR Interval"
 msgstr ""
 
 #: locale.py:6

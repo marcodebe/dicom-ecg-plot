@@ -18,8 +18,12 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 #: locale.py:5
-msgid "Ventr. Freq."
-msgstr "Ventr. Freq."
+msgid "Heart Rate"
+msgstr "Heart Rate"
+
+#: i18n.py
+msgid "RR Interval"
+msgstr "RR Interval"
 
 #: locale.py:6
 msgid "PR Interval"

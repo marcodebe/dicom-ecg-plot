@@ -29,7 +29,7 @@ class ECG:
 
     Public API:
         ecg = ECG(source)
-        ecg.draw(layoutid, mm_mv, minor_axis, interpretation)
+        ecg.draw(layoutid, mm_mv, minor_axis, interpretation, no_diagnostic_use)
         ecg.save(outputfile, outformat)
     """
 
@@ -45,15 +45,17 @@ class ECG:
         self._plotter = ECGPlotter(reader, signals, LAYOUT, paper=paper)
         self.dicom = reader.dicom
 
-    def draw(self, layoutid: str, mm_mv: float = 10.0, minor_axis: bool = False, interpretation: bool = False) -> None:
+    def draw(self, layoutid: str, mm_mv: float = 10.0, minor_axis: bool = False,
+             interpretation: bool = False, no_diagnostic_use: bool = False) -> None:
         """Draw grid, signals and patient info onto the figure.
 
         @param layoutid: layout key (e.g. '3x4_1', '3x4', '6x2', '12x1')
         @param mm_mv: amplitude scale in mm/mV
         @param minor_axis: draw 1-mm minor grid
         @param interpretation: show automated ECG interpretation text
+        @param no_diagnostic_use: prepend the 'NOT FOR DIAGNOSTIC USE.' notice
         """
-        self._plotter.draw(layoutid, mm_mv, minor_axis, interpretation)
+        self._plotter.draw(layoutid, mm_mv, minor_axis, interpretation, no_diagnostic_use)
 
     def save(self, outputfile: str | None = None, outformat: str | None = None) -> bytes | None:
         """Save the rendered figure.
